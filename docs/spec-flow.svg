@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 672 338.5" width="672" height="338.5" role="img" aria-labelledby="flow-title flow-desc">
+<title id="flow-title">Cancellation flow with its three outcomes</title>
+<desc id="flow-desc">A cancel request writes a marker and calls the vendor. If the vendor confirms, the subscription is cancelled and the user gets 200. If it refuses, the marker is removed, the user gets 502 and the state is active again. If the vendor gives no definite answer, the outcome is unknown: the user gets 202 and the state is pending until the vendor's webhook cancels it, a later cancel request settles it, or ten minutes pass.</desc>
+<style>
+  text { font-family: 'Geist', 'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #14171C; }
+  .who, .key { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 8px; letter-spacing: .08em; fill: #6B7480; text-transform: uppercase; }
+  .title  { font-size: 12px; font-weight: 600; }
+  .detail { font-size: 9.5px; fill: #6B7480; }
+  .answer { font-size: 9.5px; fill: #6B7480; }
+  .value  { font-size: 10px; }
+  .reply  { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; }
+  .state  { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 500; }
+  .state.cancelled { fill: #fff; }
+  .edge   { font-size: 9.5px; fill: #14171C; }
+  .caption { font-size: 9.5px; fill: #6B7480; }
+  .step   { fill: #fff; stroke: #14171C; stroke-width: 1; }
+  .card   { fill: #F8F9FA; stroke: #D5D9DF; stroke-width: 1; }
+  .hair   { stroke: #D5D9DF; stroke-width: 1; }
+  .flow   { fill: none; stroke: #14171C; stroke-width: 1.25; stroke-linejoin: round; }
+  .flow.soft { stroke-dasharray: 4 3; }
+  .head   { fill: #14171C; }
+  .pill   { fill: #fff; stroke: #14171C; stroke-width: 1; }
+  .pill.cancelled { fill: #14171C; }
+  .pill.pending { stroke-dasharray: 4 3; }
+</style>
+<rect x="0" y="0" width="672" height="338.5" fill="#fff"/>
+<rect x="12.0" y="0.5" width="200" height="58" rx="7" class="step"/>
+<text x="112" y="16.5" class="who" text-anchor="middle">Frontend → API Gateway</text>
+<text x="112" y="33.5" class="title" text-anchor="middle">Cancel request</text>
+<text x="112" y="47.5" class="detail" text-anchor="middle">the gateway verifies the JWT</text>
+<rect x="236.0" y="0.5" width="200" height="58" rx="7" class="step"/>
+<text x="336" y="16.5" class="who" text-anchor="middle">Lambda → DynamoDB</text>
+<text x="336" y="33.5" class="title" text-anchor="middle">Write marker</text>
+<text x="336" y="47.5" class="detail" text-anchor="middle">if active and no marker under 30 s</text>
+<rect x="460.0" y="0.5" width="200" height="58" rx="7" class="step"/>
+<text x="560" y="16.5" class="who" text-anchor="middle">Lambda → Vendor</text>
+<text x="560" y="33.5" class="title" text-anchor="middle">Call vendor</text>
+<text x="560" y="47.5" class="detail" text-anchor="middle">5 s timeout, up to 3 attempts</text>
+<path d="M212.0,29.5 L230.0,29.5" class="flow"/>
+<path d="M235.5,29.5 L229.0,26.3 L229.0,32.7 Z" class="head"/>
+<path d="M436.0,29.5 L454.0,29.5" class="flow"/>
+<path d="M459.5,29.5 L453.0,26.3 L453.0,32.7 Z" class="head"/>
+<path d="M560,58.5 L560,74.5" class="flow"/>
+<path d="M112,74.5 L560,74.5" class="flow"/>
+<path d="M112,74.5 L112,92.5" class="flow"/>
+<path d="M112,98.0 L108.8,91.5 L115.2,91.5 Z" class="head"/>
+<path d="M336,74.5 L336,92.5" class="flow"/>
+<path d="M336,98.0 L332.8,91.5 L339.2,91.5 Z" class="head"/>
+<path d="M560,74.5 L560,92.5" class="flow"/>
+<path d="M560,98.0 L556.8,91.5 L563.2,91.5 Z" class="head"/>
+<rect x="12.0" y="98.5" width="200" height="106" rx="7" class="card"/>
+<text x="112" y="119.5" class="title" text-anchor="middle">Vendor confirms</text>
+<text x="112" y="134.5" class="answer" text-anchor="middle">2xx</text>
+<line x1="26.0" y1="145.5" x2="198.0" y2="145.5" class="hair"/>
+<text x="26.0" y="163.5" class="key" text-anchor="start">WRITE</text>
+<text x="70.0" y="163.5" class="value" text-anchor="start">set cancelled</text>
+<text x="26.0" y="191.5" class="key" text-anchor="start">REPLY</text>
+<text x="70.0" y="191.5" class="reply" text-anchor="start">200 cancelled</text>
+<rect x="236.0" y="98.5" width="200" height="106" rx="7" class="card"/>
+<text x="336" y="119.5" class="title" text-anchor="middle">Vendor refuses</text>
+<text x="336" y="134.5" class="answer" text-anchor="middle">any other 4xx (section 3)</text>
+<line x1="250.0" y1="145.5" x2="422.0" y2="145.5" class="hair"/>
+<text x="250.0" y="163.5" class="key" text-anchor="start">WRITE</text>
+<text x="294.0" y="163.5" class="value" text-anchor="start">remove marker,</text>
+<text x="294.0" y="176.5" class="value" text-anchor="start">set cancel_refused_at</text>
+<text x="250.0" y="191.5" class="key" text-anchor="start">REPLY</text>
+<text x="294.0" y="191.5" class="reply" text-anchor="start">502</text>
+<rect x="460.0" y="98.5" width="200" height="106" rx="7" class="card"/>
+<text x="560" y="119.5" class="title" text-anchor="middle">Outcome unknown</text>
+<text x="560" y="134.5" class="answer" text-anchor="middle">no definite answer (section 3)</text>
+<line x1="474.0" y1="145.5" x2="646.0" y2="145.5" class="hair"/>
+<text x="474.0" y="163.5" class="key" text-anchor="start">WRITE</text>
+<text x="518.0" y="163.5" class="value" text-anchor="start">nothing; the marker stays</text>
+<text x="474.0" y="191.5" class="key" text-anchor="start">REPLY</text>
+<text x="518.0" y="191.5" class="reply" text-anchor="start">202 pending</text>
+<path d="M112,204.5 L112,222.5" class="flow"/>
+<path d="M112,228.0 L108.8,221.5 L115.2,221.5 Z" class="head"/>
+<rect x="64.0" y="228.5" width="96" height="24" rx="12.0" class="pill cancelled"/>
+<text x="112" y="244.1" class="state cancelled" text-anchor="middle">cancelled</text>
+<path d="M336,204.5 L336,222.5" class="flow"/>
+<path d="M336,228.0 L332.8,221.5 L339.2,221.5 Z" class="head"/>
+<rect x="288.0" y="228.5" width="96" height="24" rx="12.0" class="pill active"/>
+<text x="336" y="244.1" class="state active" text-anchor="middle">active</text>
+<path d="M560,204.5 L560,222.5" class="flow"/>
+<path d="M560,228.0 L556.8,221.5 L563.2,221.5 Z" class="head"/>
+<rect x="512.0" y="228.5" width="96" height="24" rx="12.0" class="pill pending"/>
+<text x="560" y="244.1" class="state pending" text-anchor="middle">pending</text>
+<path d="M512.0,240.5 L390.0,240.5" class="flow soft"/>
+<path d="M384.5,240.5 L391.0,237.3 L391.0,243.7 Z" class="head"/>
+<text x="448.0" y="233.5" class="edge" text-anchor="middle">after 10 minutes</text>
+<path d="M560,252.5 L560,276.5 L112,276.5 L112,258.5" class="flow"/>
+<path d="M112,253.0 L108.8,259.5 L115.2,259.5 Z" class="head"/>
+<text x="336.0" y="269.5" class="edge" text-anchor="middle">signed webhook from the vendor, at any time: early, late or twice</text>
+<text x="0" y="304.5" class="caption" text-anchor="start">Every write requires status to be active, so a late answer or a repeated webhook changes nothing.</text>
+<text x="0" y="317.5" class="caption" text-anchor="start">Not drawn: a request that finds the record cancelled (200) or a marker under 30 seconds old (202) makes no vendor call;</text>
+<text x="0" y="330.5" class="caption" text-anchor="start">our vendor API key being invalid (401 or 403) answers 500; the frontend polls the state every 3 seconds while pending.</text>
+</svg>
