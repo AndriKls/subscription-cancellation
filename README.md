@@ -12,7 +12,7 @@ The spec is meant to be read as [docs/SPEC.pdf](docs/SPEC.pdf), and the exact na
 |---|---|
 | Part 1: the spec | [docs/SPEC.pdf](docs/SPEC.pdf) and [docs/ARCHITECTURE.pdf](docs/ARCHITECTURE.pdf) |
 | Part 2: implementation with a coding agent | `src/`, `tests/`, `infra/`, `.github/`, and the prompt transcript in [`transcript/`](transcript/) |
-| Part 3: verification notes | [`VERIFICATION.md`](VERIFICATION.md) |
+| Part 3: verification notes | [docs/VERIFICATION.pdf](docs/VERIFICATION.pdf) |
 
 ## Suggested reading order
 
@@ -21,7 +21,7 @@ The spec is meant to be read as [docs/SPEC.pdf](docs/SPEC.pdf), and the exact na
 3. [tests/test_races.py](tests/test_races.py): a second request sent in the middle of a cancel, where each test also checks that the race really happened.
 4. [infra/modules/cancellation/iam.tf](infra/modules/cancellation/iam.tf): the function's least-privilege policy, six statements with a comment on each.
 5. [.github/workflows/subscription-cancellation.yml](.github/workflows/subscription-cancellation.yml): the pull request checks, and on `main` one build promoted through dev, staging and prod with OIDC and a wiring check after each apply.
-6. [VERIFICATION.md](VERIFICATION.md): how the agent's output was checked.
+6. [docs/VERIFICATION.pdf](docs/VERIFICATION.pdf): how the agent's output was checked.
 
 ## Repository structure
 
