@@ -170,3 +170,181 @@ jobs:
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: scripts/post-deploy-check.sh
+
+  plan-staging:
+    if: github.event_name == 'push'
+    needs: apply-dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN_STAGING }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/staging init -input=false
+
+      - name: Terraform plan
+        run: terraform -chdir=infra/envs/staging plan -input=false -out=tfplan
+
+      - name: Show the plan in the job summary
+        run: |
+          {
+            echo '### Plan for staging'
+            echo '```'
+            terraform -chdir=infra/envs/staging show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan-staging
+          path: infra/envs/staging/tfplan
+          if-no-files-found: error
+
+  apply-staging:
+    if: github.event_name == 'push'
+    needs: plan-staging
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan-staging
+          path: infra/envs/staging
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/staging init -input=false
+
+      - name: Terraform apply
+        run: terraform -chdir=infra/envs/staging apply -input=false tfplan
+
+      # Why these two requests: see the comment at this step in apply-dev.
+      - name: Wiring check
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: scripts/post-deploy-check.sh
+
+  plan-prod:
+    if: github.event_name == 'push'
+    needs: apply-staging
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN_PROD }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/prod init -input=false
+
+      - name: Terraform plan
+        run: terraform -chdir=infra/envs/prod plan -input=false -out=tfplan
+
+      - name: Show the plan in the job summary
+        run: |
+          {
+            echo '### Plan for prod'
+            echo '```'
+            terraform -chdir=infra/envs/prod show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan-prod
+          path: infra/envs/prod/tfplan
+          if-no-files-found: error
+
+  apply-prod:
+    if: github.event_name == 'push'
+    needs: plan-prod
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan-prod
+          path: infra/envs/prod
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/prod init -input=false
+
+      - name: Terraform apply
+        run: terraform -chdir=infra/envs/prod apply -input=false tfplan
+
+      # Why these two requests: see the comment at this step in apply-dev.
+      - name: Wiring check
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: scripts/post-deploy-check.sh
