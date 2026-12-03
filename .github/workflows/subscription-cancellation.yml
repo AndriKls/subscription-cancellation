@@ -2,14 +2,23 @@ name: subscription-cancellation
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 # No job gets more than read access to the repository unless it asks for it.
 permissions:
   contents: read
 
+# Deploy runs on main share one group, so they never overlap, and a run in
+# progress is never cancelled. Every other run gets a group of its own.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'deploy-main' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   # What a pull request must pass. None of it needs cloud access.
   checks:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,3 +49,124 @@ jobs:
             terraform -chdir="infra/envs/$environment" init -backend=false -input=false
             terraform -chdir="infra/envs/$environment" validate
           done
+
+  # A merge to main builds the package once. Every environment gets this same file.
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "0.13.10"
+
+      - name: Build the package
+        run: scripts/build.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: build/function.zip
+          if-no-files-found: error
+
+  # The plan job references no environment, so it runs without waiting for an
+  # approval and the reviewers of the apply job can read its plan.
+  plan-dev:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN_DEV }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/dev init -input=false
+
+      - name: Terraform plan
+        run: terraform -chdir=infra/envs/dev plan -input=false -out=tfplan
+
+      - name: Show the plan in the job summary
+        run: |
+          {
+            echo '### Plan for dev'
+            echo '```'
+            terraform -chdir=infra/envs/dev show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan-dev
+          path: infra/envs/dev/tfplan
+          if-no-files-found: error
+
+  # Applies exactly the plan that was saved, with the package it was made for.
+  apply-dev:
+    if: github.event_name == 'push'
+    needs: plan-dev
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan-dev
+          path: infra/envs/dev
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform -chdir=infra/envs/dev init -input=false
+
+      - name: Terraform apply
+        run: terraform -chdir=infra/envs/dev apply -input=false tfplan
+
+      # Why these two requests: neither touches data or the vendor, so the check is
+      # safe in prod and works with the flag off. Together they prove the wiring a
+      # client depends on: route and authorizer, integration and invoke permission.
+      # 1. State route without a token must get the gateway's own 401: the route
+      #    exists and the JWT authorizer is attached. Without the authorizer the
+      #    function would answer instead, with an "error" field.
+      # 2. Webhook without a signature must get the function's own JSON: the
+      #    request reaches the function and the API may invoke it. A 401 also
+      #    proves the function can read the secret and use its key.
+      # Details: ARCHITECTURE.md, section 7, "Pipeline".
+      - name: Wiring check
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: scripts/post-deploy-check.sh
