@@ -6,6 +6,7 @@ from collections import Counter
 from types import MappingProxyType
 
 import boto3
+import handler
 import pytest
 from botocore.exceptions import ClientError
 from handler import ROUTES
@@ -99,6 +100,14 @@ class StoreHook:
             rule()
         finally:
             self._running = False
+
+
+@pytest.fixture(autouse=True)
+def no_runtime_left_over():
+    """Forget the runtime the entry point keeps, so that no test inherits another's."""
+    handler._runtime = None
+    yield
+    handler._runtime = None
 
 
 @pytest.fixture
