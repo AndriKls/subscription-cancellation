@@ -1,2 +1,15 @@
 # The assignment brief belongs to the employer and is not published here.
 backend_devops_homework.pdf
+
+# Build output and local Python files
+build/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Terraform working files. The override file is only for planning without an account.
+.terraform/
+tfplan
+override.tf
+*_override.tf
+terraform.tfstate*
