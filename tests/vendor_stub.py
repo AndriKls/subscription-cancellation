@@ -46,9 +46,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if location:
             self.send_header("Location", location)
-        self.send_header("Content-Length", str(len(BODY)))
+        self.send_header("Content-Length", str(len(stub.body)))
         self.end_headers()
-        self.wfile.write(BODY)
+        self.wfile.write(stub.body)
 
     do_POST = do_GET = _handle
 
@@ -63,13 +63,21 @@ class VendorStub:
     CLOSE and GARBAGE. Each request is handled on its own thread and is
     recorded when it arrives, before it is answered. Leaving the with block
     waits for those threads, so the record is complete by then.
+
+    body is what every answer with a status carries. A test can replace it.
     """
 
     def __init__(self, *steps):
         self.requests = []
+        self.body = BODY
         self.released = threading.Event()
         self._steps = deque(steps)
         self._lock = threading.Lock()
+
+    def answer(self, *steps):
+        """Add steps to the end of the script."""
+        with self._lock:
+            self._steps.extend(steps)
 
     def take_step(self, received):
         with self._lock:

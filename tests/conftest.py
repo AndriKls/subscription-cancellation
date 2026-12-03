@@ -30,6 +30,8 @@ STATE = "GET /subscriptions/{subscriptionId}/cancellation"
 WEBHOOK = "POST /webhooks/billing/cancellation"
 SIGNING_KEY = "signing-key-1"
 WEBHOOK_BODY = '{"vendorId": "ven-1"}'
+# The token every event carries in its authorization header.
+ACCESS_TOKEN = "access-token-1"
 
 
 def sign(raw, key=SIGNING_KEY):
@@ -58,8 +60,8 @@ class StoreHook:
     """Records every DynamoDB call and can interfere with one chosen call.
 
     A call is chosen by its operation name and its position among the calls of
-    that operation, counted from 1. It can be made to fail, or a function can
-    run just before it. Either happens once.
+    that operation that follow, counted from 1: nth=1 is the next one. It can
+    be made to fail, or a function can run just before it. Either happens once.
 
     The hook listens to botocore's before-call event, which fires before the
     request is sent. A failure raised here therefore reaches the caller without
@@ -80,10 +82,10 @@ class StoreHook:
             error = ClientError(
                 {"Error": {"Code": "InternalServerError", "Message": "simulated failure"}}, operation
             )
-        self._rules[(operation, nth)] = error
+        self._rules[(operation, self._seen[operation] + nth)] = error
 
     def before(self, operation, action, nth=1):
-        self._rules[(operation, nth)] = action
+        self._rules[(operation, self._seen[operation] + nth)] = action
 
     def _before_call(self, model, **_):
         self.calls.append(model.name)
@@ -350,7 +352,7 @@ def make_event():
             "version": "2.0",
             "routeKey": route_key,
             "rawPath": path,
-            "headers": {"authorization": "Bearer test-token", **(headers or {})},
+            "headers": {"authorization": f"Bearer {ACCESS_TOKEN}", **(headers or {})},
             "requestContext": request_context,
             "isBase64Encoded": is_base64_encoded,
         }
@@ -378,29 +380,37 @@ def logged(capsys):
 
 
 @pytest.fixture
-def cancel(make_event, make_runtime):
+def sent_events():
+    """Every event the senders have dispatched in this test, in order."""
+    return []
+
+
+@pytest.fixture
+def cancel(make_event, make_runtime, sent_events):
     """Send a cancel request."""
 
     def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
         event = make_event(CANCEL, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
+        sent_events.append(event)
         return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
 
     return call
 
 
 @pytest.fixture
-def get_state(make_event, make_runtime):
+def get_state(make_event, make_runtime, sent_events):
     """Ask the state route."""
 
     def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
         event = make_event(STATE, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
+        sent_events.append(event)
         return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
 
     return call
 
 
 @pytest.fixture
-def deliver(make_event, make_runtime):
+def deliver(make_event, make_runtime, sent_events):
     """Deliver a webhook.
 
     signature is the header's value. By default it is the correct one for the
@@ -419,6 +429,7 @@ def deliver(make_event, make_runtime):
             body=base64.b64encode(raw).decode() if base64_encoded else body,
             is_base64_encoded=base64_encoded,
         )
+        sent_events.append(event)
         return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
 
     return call
