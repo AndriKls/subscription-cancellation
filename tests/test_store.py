@@ -8,6 +8,7 @@ from cancellation.store import (
     NOT_CANCELLABLE,
     NOT_OWNER,
     StoreError,
+    WriteResult,
     evaluate,
 )
 
@@ -147,3 +148,176 @@ def test_evaluate_active():
 def test_evaluate_judges_ownership_before_status():
     assert evaluate(record(status="cancelled"), "user-2") == NOT_OWNER
     assert evaluate(record(status="suspended"), "user-2") == NOT_OWNER
+
+
+# --- the four conditional writes
+
+NOW = 1_800_000_000
+# The marker this request wrote ten seconds ago.
+MARKER = NOW - 10
+
+WRITES = {
+    "marker": lambda store: store.write_marker("sub-1", NOW),
+    "cancelled": lambda store: store.write_cancelled("sub-1", NOW),
+    "refusal": lambda store: store.write_refusal("sub-1", NOW, MARKER),
+    "marker removal": lambda store: store.remove_marker("sub-1", MARKER),
+}
+every_write = pytest.mark.parametrize("write", WRITES.values(), ids=WRITES.keys())
+
+
+@every_write
+def test_a_write_does_not_create_a_missing_record_and_returns_none(write, store, snapshot):
+    result = write(store)
+
+    assert result == WriteResult(written=False, record=None)
+    assert snapshot() is None
+
+
+@every_write
+@pytest.mark.parametrize("status", ["cancelled", "suspended"])
+def test_a_write_leaves_a_record_that_is_not_active_unchanged_and_returns_it(
+    write, status, store, put_record, snapshot
+):
+    put_record(status=status, cancel_requested_at=MARKER, cancelled_at=NOW - 5)
+    before = snapshot()
+
+    result = write(store)
+
+    assert result.written is False
+    assert result.record == {
+        "subscription_id": "sub-1",
+        "owner_user_id": "user-1",
+        "vendor_id": "ven-1",
+        "status": status,
+        "cancel_requested_at": MARKER,
+        "cancelled_at": NOW - 5,
+    }
+    assert snapshot() == before
+
+
+@every_write
+def test_a_failed_write_raises_store_error(write, store, store_hook, put_record):
+    put_record(cancel_requested_at=MARKER)
+    store_hook.fail("UpdateItem")
+
+    with pytest.raises(StoreError) as raised:
+        write(store)
+
+    assert raised.value.error_code == "InternalServerError"
+
+
+# marker
+
+
+def test_marker_is_written_on_an_active_record_without_one(store, put_record, snapshot):
+    put_record()
+
+    assert store.write_marker("sub-1", NOW) == WriteResult(written=True)
+    assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+    assert snapshot()["status"] == {"S": "active"}
+
+
+def test_marker_29_seconds_old_blocks_the_write(store, put_record, snapshot):
+    put_record(cancel_requested_at=NOW - 29)
+    before = snapshot()
+
+    result = store.write_marker("sub-1", NOW)
+
+    assert result.written is False
+    assert result.record["cancel_requested_at"] == NOW - 29
+    assert snapshot() == before
+
+
+def test_marker_30_seconds_old_is_replaced(store, put_record, snapshot):
+    put_record(cancel_requested_at=NOW - 30)
+
+    assert store.write_marker("sub-1", NOW) == WriteResult(written=True)
+    assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+
+
+def test_of_two_marker_writes_in_a_row_only_the_first_succeeds(store, put_record, snapshot):
+    put_record()
+
+    first = store.write_marker("sub-1", NOW)
+    second = store.write_marker("sub-1", NOW + 1)
+
+    assert (first.written, second.written) == (True, False)
+    assert second.record["cancel_requested_at"] == NOW
+    assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+
+
+# cancelled
+
+
+def test_cancelled_sets_status_and_time_and_keeps_the_marker(store, put_record, snapshot):
+    put_record(cancel_requested_at=MARKER)
+    before = snapshot()
+
+    assert store.write_cancelled("sub-1", NOW) == WriteResult(written=True)
+    assert snapshot() == {**before, "status": {"S": "cancelled"}, "cancelled_at": {"N": str(NOW)}}
+
+
+def test_cancelled_a_second_time_changes_nothing_including_cancelled_at(store, put_record, snapshot):
+    put_record()
+    store.write_cancelled("sub-1", NOW)
+    before = snapshot()
+
+    result = store.write_cancelled("sub-1", NOW + 60)
+
+    assert result.written is False
+    assert result.record["cancelled_at"] == NOW
+    assert snapshot() == before
+
+
+# refusal
+
+
+def test_refusal_sets_its_time_and_removes_the_marker(store, put_record, snapshot):
+    put_record(cancel_requested_at=MARKER)
+    before = snapshot()
+    del before["cancel_requested_at"]
+
+    assert store.write_refusal("sub-1", NOW, MARKER) == WriteResult(written=True)
+    assert snapshot() == {**before, "cancel_refused_at": {"N": str(NOW)}}
+
+
+# marker removal
+
+
+def test_marker_removal_removes_only_the_marker(store, put_record, snapshot):
+    put_record(cancel_requested_at=MARKER)
+    before = snapshot()
+    del before["cancel_requested_at"]
+
+    assert store.remove_marker("sub-1", MARKER) == WriteResult(written=True)
+    assert snapshot() == before
+
+
+# refusal and marker removal need the marker this request wrote
+
+own_marker_writes = pytest.mark.parametrize(
+    "write", [WRITES["refusal"], WRITES["marker removal"]], ids=["refusal", "marker removal"]
+)
+
+
+@own_marker_writes
+def test_a_marker_written_by_a_later_request_blocks_the_write(write, store, put_record, snapshot):
+    put_record(cancel_requested_at=MARKER + 5)
+    before = snapshot()
+
+    result = write(store)
+
+    assert result.written is False
+    assert result.record["cancel_requested_at"] == MARKER + 5
+    assert snapshot() == before
+
+
+@own_marker_writes
+def test_a_record_without_a_marker_blocks_the_write(write, store, put_record, snapshot):
+    put_record()
+    before = snapshot()
+
+    result = write(store)
+
+    assert result.written is False
+    assert snapshot() == before

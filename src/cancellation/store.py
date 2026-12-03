@@ -1,7 +1,13 @@
-"""The subscription store: reads of the existing DynamoDB table, and what a record means for a caller."""
+"""The subscription store: reads and conditional writes on the existing DynamoDB table,
+and what a record means for a caller."""
+
+from dataclasses import dataclass
 
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import BotoCoreError, ClientError
+
+# A marker younger than this blocks another vendor call.
+RETRY_AFTER_S = 30
 
 # Results of evaluate(). The first two are also the reasons logged with a 404.
 MISSING = "missing"
@@ -36,6 +42,18 @@ def _error_code(error):
 def _plain(item):
     """Turn an item in DynamoDB's typed JSON into a plain dict."""
     return {name: _deserializer.deserialize(value) for name, value in item.items()}
+
+
+def _typed(value):
+    """Turn a time or a status into DynamoDB's typed JSON."""
+    return {"N": str(value)} if isinstance(value, int) else {"S": value}
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    written: bool
+    # When the condition failed: the record as it is now, or None if there is none.
+    record: dict | None = None
 
 
 def evaluate(record, sub):
@@ -90,6 +108,66 @@ class Store:
             Limit=2,
         )
         return [item["subscription_id"]["S"] for item in response["Items"]]
+
+    # Every write below requires status to be active, so none of them can
+    # create a record or change a cancelled one. `now` is the current time in
+    # whole epoch seconds; `marker` is the marker value the same request wrote.
+
+    def write_marker(self, subscription_id, now):
+        """Write the marker, unless one younger than RETRY_AFTER_S is there."""
+        return self._update(
+            subscription_id,
+            update="SET cancel_requested_at = :now",
+            condition="#s = :active AND (attribute_not_exists(cancel_requested_at) OR cancel_requested_at <= :cutoff)",
+            values={":now": now, ":active": "active", ":cutoff": now - RETRY_AFTER_S},
+        )
+
+    def write_cancelled(self, subscription_id, now):
+        return self._update(
+            subscription_id,
+            update="SET #s = :cancelled, cancelled_at = :now",
+            condition="#s = :active",
+            values={":cancelled": "cancelled", ":now": now, ":active": "active"},
+        )
+
+    def write_refusal(self, subscription_id, now, marker):
+        """Record a refusal and remove the marker this request wrote."""
+        return self._update(
+            subscription_id,
+            update="SET cancel_refused_at = :now REMOVE cancel_requested_at",
+            condition="#s = :active AND cancel_requested_at = :mine",
+            values={":now": now, ":active": "active", ":mine": marker},
+        )
+
+    def remove_marker(self, subscription_id, marker):
+        """Remove the marker this request wrote. Used only after an invalid key."""
+        return self._update(
+            subscription_id,
+            update="REMOVE cancel_requested_at",
+            condition="#s = :active AND cancel_requested_at = :mine",
+            values={":active": "active", ":mine": marker},
+        )
+
+    def _update(self, subscription_id, update, condition, values):
+        try:
+            self._client.update_item(
+                TableName=self._table_name,
+                Key={"subscription_id": {"S": subscription_id}},
+                UpdateExpression=update,
+                ConditionExpression=condition,
+                # status is a reserved word in DynamoDB expressions.
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={name: _typed(value) for name, value in values.items()},
+                # A failed condition then returns the record in the error, without a second read.
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as error:
+            code = _error_code(error)
+            if code != "ConditionalCheckFailedException":
+                raise StoreError(code) from error
+            item = error.response.get("Item")
+            return WriteResult(written=False, record=None if item is None else _plain(item))
+        return WriteResult(written=True)
 
     def _call(self, operation, **params):
         try:

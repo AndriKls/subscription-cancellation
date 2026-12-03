@@ -73,8 +73,12 @@ def aws(monkeypatch):
 
 
 @pytest.fixture
-def dynamodb(aws):
-    """A DynamoDB client with the subscriptions table and its vendor_id index."""
+def rig_client(aws):
+    """The client the tests themselves use to create, fill and inspect the table.
+
+    It is separate from the store's client, so that the tests' own calls are
+    never recorded or counted by the store hook.
+    """
     client = boto3.client("dynamodb", region_name=REGION)
     client.create_table(
         TableName=TABLE,
@@ -97,6 +101,12 @@ def dynamodb(aws):
 
 
 @pytest.fixture
+def dynamodb(rig_client):
+    """The store's DynamoDB client. The table and its vendor_id index exist."""
+    return boto3.client("dynamodb", region_name=REGION)
+
+
+@pytest.fixture
 def store(dynamodb):
     return Store(dynamodb, TABLE, VENDOR_INDEX)
 
@@ -107,7 +117,7 @@ def store_hook(dynamodb):
 
 
 @pytest.fixture
-def put_record(dynamodb):
+def put_record(rig_client):
     """Write a subscription record. Pass None to leave an attribute out."""
 
     def put(subscription_id="sub-1", owner_user_id="user-1", vendor_id="ven-1", status="active", **extra):
@@ -123,6 +133,19 @@ def put_record(dynamodb):
             for name, value in attributes.items()
             if value is not None
         }
-        dynamodb.put_item(TableName=TABLE, Item=item)
+        rig_client.put_item(TableName=TABLE, Item=item)
 
     return put
+
+
+@pytest.fixture
+def snapshot(rig_client):
+    """Return the whole record as stored, or None. "Unchanged" compares two of these."""
+
+    def take(subscription_id="sub-1"):
+        response = rig_client.get_item(
+            TableName=TABLE, Key={"subscription_id": {"S": subscription_id}}, ConsistentRead=True
+        )
+        return response.get("Item")
+
+    return take
