@@ -10,6 +10,7 @@ from moto import mock_aws
 from cancellation.api import Runtime
 from cancellation.secret import Secret
 from cancellation.store import Store
+from cancellation.vendor import CONFIRMED, Outcome
 
 REGION = "eu-north-1"
 TABLE = "subscriptions"
@@ -247,11 +248,35 @@ def delete_secret(secrets_rig_client):
     return delete
 
 
+class FakeVendor:
+    """Stands in for the whole vendor client.
+
+    A call returns the outcome the test chose, or raises the error it set, and
+    is recorded. A "vendor call" in the route tests is one call of this.
+    """
+
+    def __init__(self):
+        self.outcome = Outcome(CONFIRMED, 200)
+        self.error = None
+        self.calls = []
+
+    def cancel(self, vendor_id, api_key):
+        self.calls.append((vendor_id, api_key))
+        if self.error is not None:
+            raise self.error
+        return self.outcome
+
+
 @pytest.fixture
-def make_runtime(store, secret, clock):
+def vendor():
+    return FakeVendor()
+
+
+@pytest.fixture
+def make_runtime(store, secret, vendor, clock):
     """Build the runtime a request runs with. The flag is on unless a test turns it off."""
 
-    def make(cancellation_enabled=True, vendor=None):
+    def make(cancellation_enabled=True):
         return Runtime(
             cancellation_enabled=cancellation_enabled,
             store=store,

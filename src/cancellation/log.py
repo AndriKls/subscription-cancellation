@@ -11,9 +11,13 @@ FIELDS = ("subscription_id", "vendor_id", "status_code", "error_code", "reason",
 def error_code(error):
     """Return the only detail of an exception that may be logged.
 
-    That is the AWS error code when the exception carries one, and the
-    exception class name otherwise. The message is never used.
+    That is the code a store or secret error already carries, the AWS error
+    code of a botocore error, and the exception class name otherwise. The
+    message is never used.
     """
+    carried = getattr(error, "error_code", None)
+    if isinstance(carried, str) and carried:
+        return carried
     response = getattr(error, "response", None)
     if isinstance(response, dict):
         code = response.get("Error", {}).get("Code")

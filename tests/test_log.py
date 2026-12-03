@@ -86,9 +86,14 @@ class WithAwsCode(Exception):
     response = {"Error": {"Code": "AccessDeniedException", "Message": "user-42 is not allowed"}}
 
 
+class WithItsOwnCode(Exception):
+    error_code = "ThrottlingException"
+
+
 @pytest.mark.parametrize(
     "error, expected",
     [
+        pytest.param(WithItsOwnCode("user-42 was throttled"), "ThrottlingException", id="code the error carries"),
         pytest.param(WithAwsCode("user-42 is not allowed"), "AccessDeniedException", id="AWS error code"),
         pytest.param(ValueError("user-42 could not be read"), "ValueError", id="exception class name"),
     ],

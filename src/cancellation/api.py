@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from cancellation.log import Logger, error_code
 from cancellation.secret import Secret, SecretError
-from cancellation.store import Store, StoreError
+from cancellation.store import MISSING, NOT_CANCELLABLE, NOT_OWNER, Store, StoreError
 from cancellation.vendor import VendorClient
 
 
@@ -85,6 +85,28 @@ def caller_sub(event):
 
 def path_parameter(event, name):
     return event["pathParameters"][name]
+
+
+def unauthorized(request):
+    """Log and build the answer for a token without a usable sub."""
+    request.info("unauthorized")
+    return error_response(401, "unauthorized")
+
+
+def refusal_for_record(request, verdict, record):
+    """Log and build the answer when the caller may not act on the record; otherwise return None.
+
+    verdict is what store.evaluate() said about the record. A missing record
+    and someone else's get the same answer, so that a caller cannot learn
+    whether another user's subscription exists. Only the log tells them apart.
+    """
+    if verdict in (MISSING, NOT_OWNER):
+        request.info("not_found", reason=verdict)
+        return error_response(404, "not_found")
+    if verdict == NOT_CANCELLABLE:
+        request.info("not_cancellable", record_status=record.get("status"))
+        return error_response(409, "not_cancellable")
+    return None
 
 
 def dispatch(event, request_id, runtime, routes):
