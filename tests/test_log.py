@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cancellation.log import Logger
+from cancellation.log import Logger, error_code
 
 NOW = 1_800_000_000
 
@@ -80,3 +80,18 @@ def test_an_unknown_field_is_rejected_and_nothing_is_written(capsys, name):
         make_logger().error("unexpected_error", **{name: "user-42 could not be read"})
 
     assert capsys.readouterr().out == ""
+
+
+class WithAwsCode(Exception):
+    response = {"Error": {"Code": "AccessDeniedException", "Message": "user-42 is not allowed"}}
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        pytest.param(WithAwsCode("user-42 is not allowed"), "AccessDeniedException", id="AWS error code"),
+        pytest.param(ValueError("user-42 could not be read"), "ValueError", id="exception class name"),
+    ],
+)
+def test_error_code_never_uses_the_message(error, expected):
+    assert error_code(error) == expected

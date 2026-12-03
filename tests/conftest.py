@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 
 import boto3
@@ -5,11 +6,27 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from cancellation.secret import Secret
 from cancellation.store import Store
 
 REGION = "eu-north-1"
 TABLE = "subscriptions"
 VENDOR_INDEX = "vendor_id-index"
+SECRET_ID = "subscription-cancellation-test"
+NOW = 1_800_000_000
+
+
+class Clock:
+    """A clock that moves only when a test moves it."""
+
+    def __init__(self, now=NOW):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
 
 
 class StoreHook:
@@ -149,3 +166,66 @@ def snapshot(rig_client):
         return response.get("Item")
 
     return take
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def secrets_rig_client(aws):
+    """The client the tests themselves use to create, change and delete the secret."""
+    return boto3.client("secretsmanager", region_name=REGION)
+
+
+@pytest.fixture
+def secretsmanager(aws):
+    """The function's Secrets Manager client."""
+    return boto3.client("secretsmanager", region_name=REGION)
+
+
+@pytest.fixture
+def secret_reads(secretsmanager):
+    """A list that gets one entry for every GetSecretValue call the function makes."""
+    reads = []
+    secretsmanager.meta.events.register(
+        "before-call.secrets-manager.GetSecretValue", lambda **_: reads.append("GetSecretValue")
+    )
+    return reads
+
+
+@pytest.fixture
+def secret(secretsmanager, clock):
+    return Secret(secretsmanager, SECRET_ID, clock)
+
+
+@pytest.fixture
+def put_secret(secrets_rig_client):
+    """Create the secret or give it a new value.
+
+    The value is a dict (stored as JSON), a string (stored as it is), or None
+    for a secret that has no value yet.
+    """
+
+    def put(value):
+        text = json.dumps(value) if isinstance(value, dict) else value
+        try:
+            secrets_rig_client.describe_secret(SecretId=SECRET_ID)
+        except ClientError:
+            if text is None:
+                secrets_rig_client.create_secret(Name=SECRET_ID)
+            else:
+                secrets_rig_client.create_secret(Name=SECRET_ID, SecretString=text)
+        else:
+            secrets_rig_client.put_secret_value(SecretId=SECRET_ID, SecretString=text)
+
+    return put
+
+
+@pytest.fixture
+def delete_secret(secrets_rig_client):
+    def delete():
+        secrets_rig_client.delete_secret(SecretId=SECRET_ID, ForceDeleteWithoutRecovery=True)
+
+    return delete

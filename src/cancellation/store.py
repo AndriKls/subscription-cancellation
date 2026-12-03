@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import BotoCoreError, ClientError
 
+from cancellation.log import error_code
+
 # A marker younger than this blocks another vendor call.
 RETRY_AFTER_S = 30
 
@@ -29,14 +31,6 @@ class StoreError(Exception):
     def __init__(self, error_code):
         super().__init__(error_code)
         self.error_code = error_code
-
-
-def _error_code(error):
-    if isinstance(error, ClientError):
-        code = error.response.get("Error", {}).get("Code")
-        if code:
-            return code
-    return type(error).__name__
 
 
 def _plain(item):
@@ -162,7 +156,7 @@ class Store:
                 ReturnValuesOnConditionCheckFailure="ALL_OLD",
             )
         except (ClientError, BotoCoreError) as error:
-            code = _error_code(error)
+            code = error_code(error)
             if code != "ConditionalCheckFailedException":
                 raise StoreError(code) from error
             item = error.response.get("Item")
@@ -173,4 +167,4 @@ class Store:
         try:
             return operation(**params)
         except (ClientError, BotoCoreError) as error:
-            raise StoreError(_error_code(error)) from error
+            raise StoreError(error_code(error)) from error

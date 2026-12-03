@@ -8,6 +8,20 @@ import time
 FIELDS = ("subscription_id", "vendor_id", "status_code", "error_code", "reason", "record_status")
 
 
+def error_code(error):
+    """Return the only detail of an exception that may be logged.
+
+    That is the AWS error code when the exception carries one, and the
+    exception class name otherwise. The message is never used.
+    """
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        code = response.get("Error", {}).get("Code")
+        if code:
+            return code
+    return type(error).__name__
+
+
 class Logger:
     """Writes the log lines of one request.
 
