@@ -1,0 +1,42 @@
+name: subscription-cancellation
+
+on:
+  pull_request:
+
+# No job gets more than read access to the repository unless it asks for it.
+permissions:
+  contents: read
+
+jobs:
+  # What a pull request must pass. None of it needs cloud access.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "0.13.10"
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      # The other checks do not use the package. It is built here to catch a
+      # broken build before the merge.
+      - name: Build the package
+        run: scripts/build.sh
+
+      - name: Unit tests
+        run: uv run --frozen pytest -q
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive infra
+
+      - name: Terraform validate
+        run: |
+          for environment in dev staging prod; do
+            terraform -chdir="infra/envs/$environment" init -backend=false -input=false
+            terraform -chdir="infra/envs/$environment" validate
+          done
