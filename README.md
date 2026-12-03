@@ -11,7 +11,7 @@ The spec is meant to be read as [docs/SPEC.pdf](docs/SPEC.pdf), and the exact na
 | Part of the brief | Where |
 |---|---|
 | Part 1: the spec | [docs/SPEC.pdf](docs/SPEC.pdf) and [docs/ARCHITECTURE.pdf](docs/ARCHITECTURE.pdf) |
-| Part 2: implementation with a coding agent | `src/`, `tests/`, `infra/`, `.github/`, and the prompt transcript in [`transcript/`](transcript/) |
+| Part 2: implementation with a coding agent | `src/`, `tests/`, `infra/`, `.github/`, and the prompt transcript in [transcript/part2-implementation.txt](transcript/part2-implementation.txt) |
 | Part 3: verification notes | [docs/VERIFICATION.pdf](docs/VERIFICATION.pdf) |
 
 ## Suggested reading order
