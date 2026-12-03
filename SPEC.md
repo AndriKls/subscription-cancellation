@@ -18,11 +18,11 @@ A cancel request calls the vendor only if the marker is absent or at least 30 se
 
 ## Assumptions
 
-- **A1.** Subscriptions are in an existing DynamoDB table (the store), indexed by `vendor_id` and encrypted with an existing customer managed KMS key. `vendor_id` is unique per subscription, although the index does not enforce it.
+- **A1.** Subscriptions are in an existing DynamoDB table (the store), indexed by `vendor_id` and encrypted with an existing customer managed KMS key. `vendor_id` is unique per subscription and does not change once set, although the index enforces neither.
 - **A2.** The frontend knows the subscription ID.
 - **A3.** JWTs are RS256 access tokens whose `sub` is the owner's user ID and whose `aud` the issuer puts only into access tokens. The issuer's discovery document points at the existing JWKS endpoint.
 - **A4.** The vendor takes a bearer API key. 2xx means cancelled, also when it already was, so a repeated call is safe. A normal answer arrives within 5 seconds.
-- **A5.** The webhook carries a `vendorId` and the hex HMAC-SHA256 of the raw body in `X-Signature`, and is redelivered until it gets a 2xx. A cancelled subscription is never reactivated.
+- **A5.** The webhook carries a `vendorId` and the lowercase hex HMAC-SHA256 of the raw body in `X-Signature`, and is redelivered until it gets a 2xx. A cancelled subscription is never reactivated.
 - **A6.** Each environment has the HTTP API, a Terraform state store, a GitHub OIDC provider and the pipeline's roles.
 
 ## 1. API contract
