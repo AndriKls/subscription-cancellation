@@ -21,10 +21,14 @@ DEFAULT_CLAIMS = MappingProxyType({"sub": "user-1"})
 
 
 class Clock:
-    """A clock that moves only when a test moves it."""
+    """A clock that moves only when a test moves it.
+
+    Like time.time() it returns a float with a fraction, so that code which
+    forgets to take whole seconds fails in the tests as it would in Lambda.
+    """
 
     def __init__(self, now=NOW):
-        self.now = now
+        self.now = now + 0.25
 
     def __call__(self):
         return self.now

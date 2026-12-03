@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -140,6 +141,18 @@ def test_a_failure_in_a_route_is_answered_500_and_logged_with_its_error_code(
     ]
     # The message of the error is never logged.
     assert "user-42" not in json.dumps(lines)
+
+
+def test_request_now_is_the_clock_in_whole_seconds(make_event, make_runtime, clock):
+    request = Request(make_event(TRIAL), "req-1", make_runtime())
+    assert isinstance(clock(), float) and clock() != int(clock())
+
+    now = request.now()
+
+    assert type(now) is int
+    assert now == 1_800_000_000
+    # A time read from the store is a Decimal; whole seconds can be compared with it.
+    assert now - Decimal(1_799_999_990) == 10
 
 
 def test_lines_logged_through_the_request_carry_the_identifiers_known_so_far(make_event, make_runtime, logged):

@@ -39,6 +39,14 @@ class Request:
         self.vendor_id = None
         self._logger = Logger(request_id, runtime.clock)
 
+    def now(self):
+        """Return the current time in whole epoch seconds.
+
+        Every time on the record is in that unit, and the store returns those
+        as Decimal, which cannot be mixed with the float the clock returns.
+        """
+        return int(self.runtime.clock())
+
     def info(self, event, **fields):
         self._logger.info(event, **self._known(), **fields)
 
