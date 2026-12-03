@@ -164,6 +164,14 @@ def put_record(rig_client):
 
 
 @pytest.fixture
+def delete_record(rig_client):
+    def delete(subscription_id="sub-1"):
+        rig_client.delete_item(TableName=TABLE, Key={"subscription_id": {"S": subscription_id}})
+
+    return delete
+
+
+@pytest.fixture
 def snapshot(rig_client):
     """Return the whole record as stored, or None. "Unchanged" compares two of these."""
 
