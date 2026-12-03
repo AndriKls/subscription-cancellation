@@ -1,11 +1,13 @@
 import json
 from collections import Counter
+from types import MappingProxyType
 
 import boto3
 import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from cancellation.api import Runtime
 from cancellation.secret import Secret
 from cancellation.store import Store
 
@@ -14,6 +16,8 @@ TABLE = "subscriptions"
 VENDOR_INDEX = "vendor_id-index"
 SECRET_ID = "subscription-cancellation-test"
 NOW = 1_800_000_000
+# Read-only, because it is the default of an argument.
+DEFAULT_CLAIMS = MappingProxyType({"sub": "user-1"})
 
 
 class Clock:
@@ -229,3 +233,72 @@ def delete_secret(secrets_rig_client):
         secrets_rig_client.delete_secret(SecretId=SECRET_ID, ForceDeleteWithoutRecovery=True)
 
     return delete
+
+
+@pytest.fixture
+def make_runtime(store, secret, clock):
+    """Build the runtime a request runs with. The flag is on unless a test turns it off."""
+
+    def make(cancellation_enabled=True, vendor=None):
+        return Runtime(
+            cancellation_enabled=cancellation_enabled,
+            store=store,
+            secret=secret,
+            vendor=vendor,
+            clock=clock,
+        )
+
+    return make
+
+
+@pytest.fixture
+def make_event():
+    """Build an event in API Gateway's payload format 2.0.
+
+    claims is what the JWT authorizer verified. Pass None for a route that has
+    no authorizer, which leaves the authorizer out of the event altogether.
+    """
+
+    def make(
+        route_key,
+        path_parameters=None,
+        claims=DEFAULT_CLAIMS,
+        headers=None,
+        body=None,
+        is_base64_encoded=False,
+    ):
+        method, path = route_key.split(" ", 1)
+        for name, value in (path_parameters or {}).items():
+            path = path.replace("{" + name + "}", value)
+        request_context = {
+            "http": {"method": method, "path": path},
+            "requestId": "gateway-request-1",
+            "routeKey": route_key,
+        }
+        if claims is not None:
+            request_context["authorizer"] = {"jwt": {"claims": dict(claims), "scopes": None}}
+        event = {
+            "version": "2.0",
+            "routeKey": route_key,
+            "rawPath": path,
+            "headers": {"authorization": "Bearer test-token", **(headers or {})},
+            "requestContext": request_context,
+            "isBase64Encoded": is_base64_encoded,
+        }
+        if path_parameters is not None:
+            event["pathParameters"] = path_parameters
+        if body is not None:
+            event["body"] = body
+        return event
+
+    return make
+
+
+@pytest.fixture
+def logged(capsys):
+    """Return the log lines written since the last call, each parsed from JSON."""
+
+    def read():
+        return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    return read
