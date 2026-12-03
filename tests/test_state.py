@@ -1,24 +1,11 @@
 import json
 
 import pytest
-from conftest import DEFAULT_CLAIMS, NOW
-from handler import ROUTES
+from conftest import NOW
 
-from cancellation.api import dispatch, error_response, state_response
+from cancellation.api import error_response, state_response
 
-STATE = "GET /subscriptions/{subscriptionId}/cancellation"
 NOT_FOUND = error_response(404, "not_found")
-
-
-@pytest.fixture
-def get_state(make_event, make_runtime):
-    """Ask the state route about sub-1, through dispatch and the function's own route table."""
-
-    def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
-        event = make_event(STATE, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
-        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
-
-    return call
 
 
 # One entry for each case of the state route's table that needs no failure of

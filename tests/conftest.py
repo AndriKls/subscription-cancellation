@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import hmac
 import json
 from collections import Counter
 from types import MappingProxyType
@@ -5,9 +8,10 @@ from types import MappingProxyType
 import boto3
 import pytest
 from botocore.exceptions import ClientError
+from handler import ROUTES
 from moto import mock_aws
 
-from cancellation.api import Runtime
+from cancellation.api import Runtime, dispatch
 from cancellation.secret import Secret
 from cancellation.store import Store
 from cancellation.vendor import CONFIRMED, Outcome
@@ -19,6 +23,17 @@ SECRET_ID = "subscription-cancellation-test"
 NOW = 1_800_000_000
 # Read-only, because it is the default of an argument.
 DEFAULT_CLAIMS = MappingProxyType({"sub": "user-1"})
+
+CANCEL = "POST /subscriptions/{subscriptionId}/cancel"
+STATE = "GET /subscriptions/{subscriptionId}/cancellation"
+WEBHOOK = "POST /webhooks/billing/cancellation"
+SIGNING_KEY = "signing-key-1"
+WEBHOOK_BODY = '{"vendorId": "ven-1"}'
+
+
+def sign(raw, key=SIGNING_KEY):
+    """Return the signature the vendor would send for these body bytes."""
+    return hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()
 
 
 class Clock:
@@ -253,15 +268,23 @@ class FakeVendor:
 
     A call returns the outcome the test chose, or raises the error it set, and
     is recorded. A "vendor call" in the route tests is one call of this.
+
+    during_call is a function to run while the call is in progress, before it
+    answers. A test uses it to send another request at that moment. It runs
+    once, so a request it sends that also reaches the vendor does not run it again.
     """
 
     def __init__(self):
         self.outcome = Outcome(CONFIRMED, 200)
         self.error = None
+        self.during_call = None
         self.calls = []
 
     def cancel(self, vendor_id, api_key):
         self.calls.append((vendor_id, api_key))
+        if self.during_call is not None:
+            during_call, self.during_call = self.during_call, None
+            during_call()
         if self.error is not None:
             raise self.error
         return self.outcome
@@ -339,3 +362,54 @@ def logged(capsys):
         return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
 
     return read
+
+
+# The three senders below go through dispatch and the function's own route
+# table, as a request from the gateway would. They are about subscription sub-1.
+
+
+@pytest.fixture
+def cancel(make_event, make_runtime):
+    """Send a cancel request."""
+
+    def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
+        event = make_event(CANCEL, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
+        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
+
+    return call
+
+
+@pytest.fixture
+def get_state(make_event, make_runtime):
+    """Ask the state route."""
+
+    def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
+        event = make_event(STATE, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
+        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
+
+    return call
+
+
+@pytest.fixture
+def deliver(make_event, make_runtime):
+    """Deliver a webhook.
+
+    signature is the header's value. By default it is the correct one for the
+    body, and None leaves the header out.
+    """
+
+    def call(body=WEBHOOK_BODY, signature="correct", base64_encoded=False, cancellation_enabled=True):
+        raw = body.encode()
+        headers = {}
+        if signature is not None:
+            headers["x-signature"] = sign(raw) if signature == "correct" else signature
+        event = make_event(
+            WEBHOOK,
+            claims=None,
+            headers=headers,
+            body=base64.b64encode(raw).decode() if base64_encoded else body,
+            is_base64_encoded=base64_encoded,
+        )
+        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
+
+    return call

@@ -1,56 +1,23 @@
 import base64
-import hashlib
-import hmac
 import json
 
 import pytest
-from conftest import NOW
+from conftest import NOW, SIGNING_KEY, WEBHOOK, sign
+from conftest import WEBHOOK_BODY as BODY
 from handler import ROUTES
 
 from cancellation.api import dispatch, error_response, respond
 
-WEBHOOK = "POST /webhooks/billing/cancellation"
-SIGNING_KEY = "signing-key-1"
-BODY = '{"vendorId": "ven-1"}'
 RECEIVED = respond(200, {"received": True})
 INVALID_SIGNATURE = error_response(401, "invalid_signature")
 BAD_REQUEST = error_response(400, "bad_request")
 INTERNAL_ERROR = error_response(500, "internal_error")
 
 
-def sign(raw, key=SIGNING_KEY):
-    return hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()
-
-
 @pytest.fixture(autouse=True)
 def the_secret(put_secret):
     # Only the key this route asks for; the vendor's key is deliberately absent.
     put_secret({"webhook_signing_key": SIGNING_KEY})
-
-
-@pytest.fixture
-def deliver(make_event, make_runtime):
-    """Deliver a webhook through dispatch and the function's own route table.
-
-    signature is the header's value. By default it is the correct one for the
-    body, and None leaves the header out.
-    """
-
-    def call(body=BODY, signature="correct", base64_encoded=False, cancellation_enabled=True):
-        raw = body.encode()
-        headers = {}
-        if signature is not None:
-            headers["x-signature"] = sign(raw) if signature == "correct" else signature
-        event = make_event(
-            WEBHOOK,
-            claims=None,
-            headers=headers,
-            body=base64.b64encode(raw).decode() if base64_encoded else body,
-            is_base64_encoded=base64_encoded,
-        )
-        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
-
-    return call
 
 
 # --- a valid delivery

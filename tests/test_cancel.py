@@ -2,12 +2,10 @@ import json
 
 import pytest
 from conftest import DEFAULT_CLAIMS, NOW
-from handler import ROUTES
 
-from cancellation.api import dispatch, error_response, state_response
+from cancellation.api import error_response, state_response
 from cancellation.vendor import CONFIRMED, KEY_INVALID, REFUSED, UNKNOWN, Outcome
 
-CANCEL = "POST /subscriptions/{subscriptionId}/cancel"
 VENDOR_KEY = "vendor-key-1"
 
 CANCELLED = state_response(200, "cancelled")
@@ -24,17 +22,6 @@ def number(value):
 def the_secret(put_secret):
     # Only the key this route asks for; the webhook's key is deliberately absent.
     put_secret({"vendor_api_key": VENDOR_KEY})
-
-
-@pytest.fixture
-def cancel(make_event, make_runtime):
-    """Send a cancel request for sub-1, through dispatch and the function's own route table."""
-
-    def call(claims=DEFAULT_CLAIMS, cancellation_enabled=True):
-        event = make_event(CANCEL, path_parameters={"subscriptionId": "sub-1"}, claims=claims)
-        return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
-
-    return call
 
 
 def events(lines):
