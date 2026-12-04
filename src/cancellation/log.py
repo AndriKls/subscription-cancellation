@@ -5,7 +5,7 @@ import sys
 import time
 
 # The only fields a line may carry besides event, request_id, level and time.
-FIELDS = ("subscription_id", "vendor_id", "status_code", "error_code", "reason", "record_status")
+FIELDS = ("subscription_id", "vendor_id", "status_code", "error_code", "reason", "record_status", "receive_count")
 
 
 def error_code(error):

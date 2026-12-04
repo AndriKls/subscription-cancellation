@@ -1,16 +1,20 @@
-"""Tests that cross the routes: the brief's scenario, and what the logs may contain.
+"""Tests that cross the routes: the brief's scenario, the retry, and what the logs may contain.
 
-Both run the real vendor client against the local stub. Its pause is replaced
-by a function that does nothing.
+They run the real vendor client against the local stub, and the real retry
+queue on moto. The client's pause is replaced by a function that does nothing.
 """
 
 import json
+from types import SimpleNamespace
 
+import boto3
+import handler
 import pytest
-from conftest import ACCESS_TOKEN, sign
+from conftest import ACCESS_TOKEN, REGION, sign
 from vendor_stub import SLOW, VendorStub
 
 from cancellation.api import error_response, respond, state_response
+from cancellation.retry_queue import RetryQueue
 from cancellation.vendor import VendorClient
 
 RECEIVED = respond(200, {"received": True})
@@ -30,6 +34,20 @@ def vendor(stub):
     return VendorClient(stub.url, timeout=2, sleep=lambda seconds: None)
 
 
+@pytest.fixture
+def sqs(aws):
+    return boto3.client("sqs", region_name=REGION)
+
+
+@pytest.fixture
+def retry_queue(sqs):
+    """The real retry queue on moto, in place of the fake one.
+
+    The test queue has no delay, so a message sent to it can be received at once.
+    """
+    return RetryQueue(sqs, sqs.create_queue(QueueName="subscription-cancellation-test-retry")["QueueUrl"])
+
+
 def test_the_briefs_scenario(stub, vendor, cancel, deliver, get_state, put_record, put_secret, clock):
     put_record()
     put_secret({"vendor_api_key": "vendor-key-1", "webhook_signing_key": "signing-key-1"})
@@ -46,6 +64,31 @@ def test_the_briefs_scenario(stub, vendor, cancel, deliver, get_state, put_recor
     assert deliver() == RECEIVED
 
     # Then the state route is asked.
+    assert get_state() == CANCELLED
+
+
+def test_a_pending_cancellation_is_completed_by_the_retry(
+    stub, vendor, cancel, get_state, put_record, put_secret, retry_queue, sqs, make_runtime, make_sqs_event, clock
+):
+    put_record()
+    put_secret({"vendor_api_key": "vendor-key-1"})
+    stub.answer(SLOW, SLOW, SLOW)
+    vendor.timeout = 0.1
+
+    # The vendor is slower than the timeout on all three attempts, and no webhook comes.
+    assert cancel() == PENDING
+
+    # The message the cancel request really sent, delivered through the entry
+    # point as the queue would deliver it 5 minutes later.
+    messages = sqs.receive_message(QueueUrl=retry_queue._queue_url)["Messages"]
+    assert len(messages) == 1
+    clock.advance(300)
+    stub.answer(200)
+    handler._runtime = make_runtime()
+    response = handler.handler(make_sqs_event(messages[0]["Body"]), SimpleNamespace(aws_request_id="lambda-1"))
+
+    assert response == {"batchItemFailures": []}
+    assert len(stub.requests) == 4
     assert get_state() == CANCELLED
 
 

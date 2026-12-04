@@ -1,11 +1,12 @@
-# The function that serves all three routes.
+# The function that serves all three routes and reads the retry queue.
 resource "aws_lambda_function" "function" {
   function_name = local.name
   role          = aws_iam_role.function.arn
   runtime       = "python3.14"
   handler       = "handler.handler"
   # Under the HTTP API's fixed limit of 30 seconds, and under the 30 seconds
-  # after which a second cancel request may call the vendor again.
+  # after which a second cancel request may call the vendor again. The retry
+  # queue's visibility timeout (sqs.tf) must stay at least six times this.
   timeout     = 25
   memory_size = 256
 
@@ -23,6 +24,7 @@ resource "aws_lambda_function" "function" {
       # The secret's ARN, never its value.
       SECRET_ID       = aws_secretsmanager_secret.function.arn
       VENDOR_BASE_URL = var.vendor_base_url
+      RETRY_QUEUE_URL = aws_sqs_queue.retry.url
     }
   }
 

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from cancellation.log import Logger, error_code
+from cancellation.retry_queue import RetryQueue
 from cancellation.secret import Secret, SecretError
 from cancellation.store import MISSING, NOT_CANCELLABLE, NOT_OWNER, Store, StoreError
 from cancellation.vendor import VendorClient
@@ -22,6 +23,7 @@ class Runtime:
     store: Store
     secret: Secret
     vendor: VendorClient
+    retry_queue: RetryQueue
     clock: Callable[[], float]
 
 
@@ -29,7 +31,9 @@ class Request:
     """One request: its event, the runtime, and the identifiers known so far.
 
     A route sets subscription_id, and the webhook sets vendor_id once the
-    signature has been checked. Every line logged after that carries them.
+    signature has been checked. A retry attempt sets receive_count, the number
+    of times the queue has delivered its message. Every line logged after that
+    carries them.
     """
 
     def __init__(self, event, request_id, runtime):
@@ -37,6 +41,7 @@ class Request:
         self.runtime = runtime
         self.subscription_id = None
         self.vendor_id = None
+        self.receive_count = None
         self._logger = Logger(request_id, runtime.clock)
 
     def now(self):
@@ -54,7 +59,11 @@ class Request:
         self._logger.error(event, **self._known(), **fields)
 
     def _known(self):
-        return {"subscription_id": self.subscription_id, "vendor_id": self.vendor_id}
+        return {
+            "subscription_id": self.subscription_id,
+            "vendor_id": self.vendor_id,
+            "receive_count": self.receive_count,
+        }
 
 
 def respond(status_code, body):

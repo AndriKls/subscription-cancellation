@@ -55,7 +55,9 @@ def webhook(deliver, clock, snapshot):
     return WebhookInTheMiddle(deliver, clock, snapshot)
 
 
-def test_a_second_cancel_issued_during_the_first_ones_vendor_call(cancel, vendor, put_record, snapshot, clock):
+def test_a_second_cancel_issued_during_the_first_ones_vendor_call(
+    cancel, vendor, retry_queue, put_record, snapshot, clock
+):
     put_record()
     before = snapshot()
     second_responses = []
@@ -74,6 +76,8 @@ def test_a_second_cancel_issued_during_the_first_ones_vendor_call(cancel, vendor
     # Only the first request reached the vendor, and the marker is the one it wrote.
     assert len(vendor.calls) == 1
     assert snapshot() == {**before, "cancel_requested_at": number(NOW)}
+    # Each request left the record active with a marker, so each scheduled a retry.
+    assert retry_queue.calls == ["sub-1", "sub-1"]
 
 
 def test_webhook_handled_between_the_read_and_the_marker_write(

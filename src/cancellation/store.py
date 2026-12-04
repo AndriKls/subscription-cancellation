@@ -8,7 +8,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from cancellation.log import error_code
 
-# A marker younger than this blocks another vendor call.
+# A marker younger than this blocks another vendor call. The retry interval
+# (retry_interval_s in infra/modules/cancellation/sqs.tf) must stay above it.
 RETRY_AFTER_S = 30
 
 # Results of evaluate(). The first two are also the reasons logged with a 404.
@@ -113,6 +114,20 @@ class Store:
             subscription_id,
             update="SET cancel_requested_at = :now",
             condition="#s = :active AND (attribute_not_exists(cancel_requested_at) OR cancel_requested_at <= :cutoff)",
+            values={":now": now, ":active": "active", ":cutoff": now - RETRY_AFTER_S},
+        )
+
+    def refresh_marker(self, subscription_id, now):
+        """Write a new marker over one at least RETRY_AFTER_S old. Used by the retry.
+
+        Unlike write_marker it needs a marker to be there: a refusal or an
+        invalid key removes it, and the retry must not bring it back. A
+        comparison with a missing attribute is false, so the condition fails then.
+        """
+        return self._update(
+            subscription_id,
+            update="SET cancel_requested_at = :now",
+            condition="#s = :active AND cancel_requested_at <= :cutoff",
             values={":now": now, ":active": "active", ":cutoff": now - RETRY_AFTER_S},
         )
 

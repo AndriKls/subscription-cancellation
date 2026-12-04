@@ -3,7 +3,10 @@
 from cancellation import store
 from cancellation.api import caller_sub, path_parameter, refusal_for_record, state_response, unauthorized
 
-# For this long after a cancel request wrote its marker, the subscription reads as pending.
+# For this long after a cancel request or a retry attempt wrote its marker, the
+# subscription reads as pending. It must stay above the retry interval
+# (retry_interval_s in infra/modules/cancellation/sqs.tf), so that pending holds
+# between attempts.
 PENDING_TTL_S = 600
 
 
