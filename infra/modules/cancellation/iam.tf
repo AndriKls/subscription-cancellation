@@ -65,6 +65,22 @@ resource "aws_iam_role_policy" "function" {
         Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${var.region}.amazonaws.com" } }
       },
       {
+        # Put a subscription on this function's own retry queue.
+        Sid      = "ScheduleRetry"
+        Effect   = "Allow"
+        Action   = "sqs:SendMessage"
+        Resource = aws_sqs_queue.retry.arn
+      },
+      {
+        # Let Lambda read the same queue for the function: receive a message,
+        # delete it once handled, and read the queue's attributes.
+        # https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html
+        Sid      = "ReadRetryQueue"
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+        Resource = aws_sqs_queue.retry.arn
+      },
+      {
         # Write log lines to the streams of this function's own log group.
         # The stream name is the only wildcard in the policy: Lambda names
         # the streams, and both actions are authorised against a stream.

@@ -116,22 +116,26 @@ def test_active_record_vendor_key_invalid(cancel, vendor, put_record, snapshot, 
 # --- answered from the record, without a vendor call
 
 
-def test_already_cancelled_marker_still_present(cancel, vendor, put_record, snapshot, logged):
+def test_already_cancelled_marker_still_present(cancel, vendor, retry_queue, put_record, snapshot, logged):
     put_record(status="cancelled", cancelled_at=NOW - 60, cancel_requested_at=NOW - 61)
     before = snapshot()
 
     assert cancel() == CANCELLED
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert snapshot() == before
     assert logged() == []
 
 
-def test_marker_29_s_old(cancel, vendor, put_record, snapshot, logged):
+def test_marker_29_s_old(cancel, vendor, retry_queue, put_record, snapshot, logged):
     put_record(cancel_requested_at=NOW - 29)
     before = snapshot()
 
     assert cancel() == PENDING
     assert vendor.calls == []
+    # The marker may be this request's own, written by a retried call whose
+    # reply was lost, so the retry is scheduled here too.
+    assert retry_queue.calls == ["sub-1"]
     assert snapshot() == before
     assert logged() == []
 
@@ -144,6 +148,59 @@ def test_marker_30_s_old_vendor_outcome_unknown(cancel, vendor, put_record, snap
     assert cancel() == PENDING
     assert len(vendor.calls) == 1
     assert snapshot() == {**before, "cancel_requested_at": number(NOW)}
+
+
+# --- the retry message
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [Outcome(CONFIRMED, 200), Outcome(REFUSED, 400), Outcome(KEY_INVALID, 401), Outcome(UNKNOWN, 503)],
+    ids=["confirmed", "refused", "key invalid", "unknown"],
+)
+def test_the_retry_is_scheduled_before_the_vendor_call(outcome, cancel, vendor, retry_queue, put_record):
+    put_record()
+    vendor.outcome = outcome
+    scheduled_during_the_call = []
+    vendor.during_call = lambda: scheduled_during_the_call.append(list(retry_queue.calls))
+
+    cancel()
+
+    # Already in the queue while the vendor is being called, and sent once.
+    assert scheduled_during_the_call == [["sub-1"]]
+    assert retry_queue.calls == ["sub-1"]
+
+
+def test_a_failed_send_is_logged_and_the_vendor_is_still_called(cancel, vendor, retry_queue, put_record, logged):
+    put_record()
+    retry_queue.error = RuntimeError("user-1 could not be scheduled")
+
+    assert cancel() == CANCELLED
+    assert len(vendor.calls) == 1
+    lines = logged()
+    assert [(line["event"], line["level"], line["error_code"]) for line in lines] == [
+        ("retry_not_scheduled", "error", "RuntimeError")
+    ]
+    assert "user-1" not in json.dumps(lines)
+
+
+def test_a_failed_send_then_an_unknown_outcome(cancel, vendor, retry_queue, put_record, logged):
+    put_record()
+    retry_queue.error = RuntimeError("simulated failure")
+    vendor.outcome = Outcome(UNKNOWN, 503)
+
+    assert cancel() == PENDING
+    assert len(vendor.calls) == 1
+    assert events(logged()) == ["retry_not_scheduled", "outcome_unknown"]
+
+
+def test_a_failed_send_with_a_marker_29_s_old(cancel, vendor, retry_queue, put_record, logged):
+    put_record(cancel_requested_at=NOW - 29)
+    retry_queue.error = RuntimeError("simulated failure")
+
+    assert cancel() == PENDING
+    assert vendor.calls == []
+    assert events(logged()) == ["retry_not_scheduled"]
 
 
 # --- a record the caller may not cancel
@@ -161,7 +218,7 @@ def test_marker_30_s_old_vendor_outcome_unknown(cancel, vendor, put_record, snap
         ),
     ],
 )
-def test_not_found(record, reason, cancel, vendor, put_record, snapshot, logged):
+def test_not_found(record, reason, cancel, vendor, retry_queue, put_record, snapshot, logged):
     if record is not None:
         put_record(**record)
     before = snapshot()
@@ -169,6 +226,7 @@ def test_not_found(record, reason, cancel, vendor, put_record, snapshot, logged)
     # The whole answer is the same in each case: status, headers and body.
     assert cancel() == NOT_FOUND
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert snapshot() == before
     lines = logged()
     assert [(line["event"], line["reason"]) for line in lines] == [("not_found", reason)]
@@ -210,12 +268,13 @@ def test_flag_off(claims, cancel, vendor, put_record, snapshot, store_hook, secr
     assert events(logged()) == ["feature_disabled"]
 
 
-def test_status_is_an_unknown_value(cancel, vendor, put_record, snapshot, logged):
+def test_status_is_an_unknown_value(cancel, vendor, retry_queue, put_record, snapshot, logged):
     put_record(status="suspended")
     before = snapshot()
 
     assert cancel() == error_response(409, "not_cancellable")
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert snapshot() == before
     assert [(line["event"], line["record_status"]) for line in logged()] == [("not_cancellable", "suspended")]
 
@@ -290,13 +349,14 @@ def test_vendor_api_key_empty(cancel, vendor, put_secret, put_record, snapshot, 
     assert [(line["event"], line["error_code"]) for line in logged()] == [("secret_error", "SecretKeyEmpty")]
 
 
-def test_the_marker_write_fails(cancel, vendor, put_record, snapshot, store_hook, logged):
+def test_the_marker_write_fails(cancel, vendor, retry_queue, put_record, snapshot, store_hook, logged):
     put_record()
     before = snapshot()
     store_hook.fail("UpdateItem")
 
     assert cancel() == INTERNAL_ERROR
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert snapshot() == before
     assert [(line["event"], line["error_code"]) for line in logged()] == [("store_error", "InternalServerError")]
 
@@ -305,23 +365,27 @@ def test_the_marker_write_fails(cancel, vendor, put_record, snapshot, store_hook
 
 
 def test_record_deleted_between_the_read_and_the_marker_write(
-    cancel, vendor, put_record, delete_record, snapshot, store_hook, logged
+    cancel, vendor, retry_queue, put_record, delete_record, snapshot, store_hook, logged
 ):
     put_record()
     store_hook.before("UpdateItem", delete_record)
 
     assert cancel() == NOT_FOUND
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert snapshot() is None
     assert [(line["event"], line["reason"]) for line in logged()] == [("not_found", "missing")]
 
 
-def test_status_changed_between_the_read_and_the_marker_write(cancel, vendor, put_record, store_hook, logged):
+def test_status_changed_between_the_read_and_the_marker_write(
+    cancel, vendor, retry_queue, put_record, store_hook, logged
+):
     put_record()
     store_hook.before("UpdateItem", lambda: put_record(status="suspended"))
 
     assert cancel() == error_response(409, "not_cancellable")
     assert vendor.calls == []
+    assert retry_queue.calls == []
     assert [(line["event"], line["record_status"]) for line in logged()] == [("not_cancellable", "suspended")]
 
 

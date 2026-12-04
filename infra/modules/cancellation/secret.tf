@@ -5,6 +5,13 @@
 resource "aws_kms_key" "secret" {
   description         = "Encrypts the secret of ${local.name}"
   enable_key_rotation = true
+
+  # Deleting the key would make the secret unreadable. A plan that would delete
+  # or replace it while this block stays fails here. A revert that removes the
+  # block is not stopped (README, Rollback).
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # A readable name for the key.
@@ -19,4 +26,10 @@ resource "aws_kms_alias" "secret" {
 resource "aws_secretsmanager_secret" "function" {
   name       = local.name
   kms_key_id = aws_kms_key.secret.arn
+
+  # Its values are entered by hand; a plan that would delete or replace it while
+  # this block stays fails here.
+  lifecycle {
+    prevent_destroy = true
+  }
 }

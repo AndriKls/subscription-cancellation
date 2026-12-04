@@ -150,7 +150,7 @@ def test_evaluate_judges_ownership_before_status():
     assert evaluate(record(status="suspended"), "user-2") == NOT_OWNER
 
 
-# --- the four conditional writes
+# --- the five conditional writes
 
 NOW = 1_800_000_000
 # The marker this request wrote ten seconds ago.
@@ -158,6 +158,7 @@ MARKER = NOW - 10
 
 WRITES = {
     "marker": lambda store: store.write_marker("sub-1", NOW),
+    "marker refresh": lambda store: store.refresh_marker("sub-1", NOW),
     "cancelled": lambda store: store.write_cancelled("sub-1", NOW),
     "refusal": lambda store: store.write_refusal("sub-1", NOW, MARKER),
     "marker removal": lambda store: store.remove_marker("sub-1", MARKER),
@@ -244,6 +245,59 @@ def test_of_two_marker_writes_in_a_row_only_the_first_succeeds(store, put_record
     assert (first.written, second.written) == (True, False)
     assert second.record["cancel_requested_at"] == NOW
     assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+
+
+# marker refresh, by the retry
+
+
+def test_marker_refresh_replaces_a_marker_30_seconds_old(store, put_record, snapshot):
+    put_record(cancel_requested_at=NOW - 30)
+
+    assert store.refresh_marker("sub-1", NOW) == WriteResult(written=True)
+    assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+
+
+def test_marker_refresh_replaces_a_marker_a_day_old(store, put_record, snapshot):
+    # A message moved back from the dead-letter queue finds a marker this old.
+    put_record(cancel_requested_at=NOW - 90_000)
+
+    assert store.refresh_marker("sub-1", NOW) == WriteResult(written=True)
+    assert snapshot()["cancel_requested_at"] == {"N": str(NOW)}
+
+
+def test_marker_29_seconds_old_blocks_the_refresh(store, put_record, snapshot):
+    put_record(cancel_requested_at=NOW - 29)
+    before = snapshot()
+
+    result = store.refresh_marker("sub-1", NOW)
+
+    assert result.written is False
+    assert result.record["cancel_requested_at"] == NOW - 29
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("status", ["cancelled", "suspended"])
+def test_marker_refresh_leaves_a_record_that_is_not_active_unchanged(status, store, put_record, snapshot):
+    # The marker is old enough, so only the status can make the condition fail.
+    put_record(status=status, cancel_requested_at=NOW - 60)
+    before = snapshot()
+
+    result = store.refresh_marker("sub-1", NOW)
+
+    assert result.written is False
+    assert result.record["status"] == status
+    assert snapshot() == before
+
+
+def test_marker_refresh_does_not_bring_back_a_removed_marker(store, put_record, snapshot):
+    put_record(cancel_refused_at=NOW - 60)
+    before = snapshot()
+
+    result = store.refresh_marker("sub-1", NOW)
+
+    assert result.written is False
+    assert "cancel_requested_at" not in result.record
+    assert snapshot() == before
 
 
 # cancelled

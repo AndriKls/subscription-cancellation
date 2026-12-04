@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 672 338.5" width="672" height="338.5" role="img" aria-labelledby="flow-title flow-desc">
 <title id="flow-title">Cancellation flow with its three outcomes</title>
-<desc id="flow-desc">A cancel request writes a marker and calls the vendor. If the vendor confirms, the subscription is cancelled and the user gets 200. If it refuses, the marker is removed, the user gets 502 and the state is active again. If the vendor gives no definite answer, the outcome is unknown: the user gets 202 and the state is pending until the vendor's webhook cancels it, a later cancel request settles it, or ten minutes pass.</desc>
+<desc id="flow-desc">A cancel request writes a marker, queues a retry and calls the vendor. If the vendor confirms, the subscription is cancelled and the user gets 200. If it refuses, the marker is removed, the user gets 502 and the state is active again. If the vendor gives no definite answer, the outcome is unknown: the user gets 202 and the state is pending until the retry, which calls the vendor every 5 minutes and writes a new marker each time, or the vendor's webhook settles it, or the last marker is 10 minutes old, as it becomes once the retry runs out.</desc>
 <style>
   text { font-family: 'Geist', 'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #14171C; }
   .who, .key { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 8px; letter-spacing: .08em; fill: #6B7480; text-transform: uppercase; }
@@ -29,8 +29,8 @@
 <text x="112" y="33.5" class="title" text-anchor="middle">Cancel request</text>
 <text x="112" y="47.5" class="detail" text-anchor="middle">the gateway verifies the JWT</text>
 <rect x="236.0" y="0.5" width="200" height="58" rx="7" class="step"/>
-<text x="336" y="16.5" class="who" text-anchor="middle">Lambda → DynamoDB</text>
-<text x="336" y="33.5" class="title" text-anchor="middle">Write marker</text>
+<text x="336" y="16.5" class="who" text-anchor="middle">Lambda → DynamoDB, SQS</text>
+<text x="336" y="33.5" class="title" text-anchor="middle">Write marker, queue retry</text>
 <text x="336" y="47.5" class="detail" text-anchor="middle">if active and no marker under 30 s</text>
 <rect x="460.0" y="0.5" width="200" height="58" rx="7" class="step"/>
 <text x="560" y="16.5" class="who" text-anchor="middle">Lambda → Vendor</text>
@@ -87,10 +87,10 @@
 <text x="560" y="244.1" class="state pending" text-anchor="middle">pending</text>
 <path d="M512.0,240.5 L390.0,240.5" class="flow soft"/>
 <path d="M384.5,240.5 L391.0,237.3 L391.0,243.7 Z" class="head"/>
-<text x="448.0" y="233.5" class="edge" text-anchor="middle">after 10 minutes</text>
+<text x="448.0" y="233.5" class="edge" text-anchor="middle">10 min after the last marker</text>
 <path d="M560,252.5 L560,276.5 L112,276.5 L112,258.5" class="flow"/>
 <path d="M112,253.0 L108.8,259.5 L115.2,259.5 Z" class="head"/>
-<text x="336.0" y="269.5" class="edge" text-anchor="middle">signed webhook from the vendor, at any time: early, late or twice</text>
+<text x="336.0" y="269.5" class="edge" text-anchor="middle">the retry every 5 minutes, or the signed webhook at any time</text>
 <text x="0" y="304.5" class="caption" text-anchor="start">Every write requires status to be active, so a late answer or a repeated webhook changes nothing.</text>
 <text x="0" y="317.5" class="caption" text-anchor="start">Not drawn: a request that finds the record cancelled (200) or a marker under 30 seconds old (202) makes no vendor call;</text>
 <text x="0" y="330.5" class="caption" text-anchor="start">our vendor API key being invalid (401 or 403) answers 500; the frontend polls the state every 3 seconds while pending.</text>

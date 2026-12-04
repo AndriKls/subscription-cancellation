@@ -7,6 +7,10 @@ build/
 __pycache__/
 .pytest_cache/
 
+# What the LocalStack run's vendor stand-in reads and writes.
+scripts/localstack/modes.json
+scripts/localstack/requests.log
+
 # Terraform working files. The override file is only for planning without an account.
 .terraform/
 tfplan

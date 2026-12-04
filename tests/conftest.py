@@ -12,7 +12,9 @@ from botocore.exceptions import ClientError
 from handler import ROUTES
 from moto import mock_aws
 
+from cancellation import retry
 from cancellation.api import Runtime, dispatch
+from cancellation.retry_queue import body as retry_queue_body
 from cancellation.secret import Secret
 from cancellation.store import Store
 from cancellation.vendor import CONFIRMED, Outcome
@@ -306,8 +308,31 @@ def vendor():
     return FakeVendor()
 
 
+class FakeRetryQueue:
+    """Stands in for the retry queue.
+
+    A send is recorded, then raises the error the test set, if any. moto keeps
+    a message hidden for as long as its queue's delay in real time, so the
+    route tests use this instead.
+    """
+
+    def __init__(self):
+        self.error = None
+        self.calls = []
+
+    def send(self, subscription_id):
+        self.calls.append(subscription_id)
+        if self.error is not None:
+            raise self.error
+
+
 @pytest.fixture
-def make_runtime(store, secret, vendor, clock):
+def retry_queue():
+    return FakeRetryQueue()
+
+
+@pytest.fixture
+def make_runtime(store, secret, vendor, retry_queue, clock):
     """Build the runtime a request runs with. The flag is on unless a test turns it off."""
 
     def make(cancellation_enabled=True):
@@ -316,6 +341,7 @@ def make_runtime(store, secret, vendor, clock):
             store=store,
             secret=secret,
             vendor=vendor,
+            retry_queue=retry_queue,
             clock=clock,
         )
 
@@ -361,6 +387,40 @@ def make_event():
         if body is not None:
             event["body"] = body
         return event
+
+    return make
+
+
+@pytest.fixture
+def make_sqs_event():
+    """Build an event as Lambda delivers SQS messages, one record per body.
+
+    The shape follows AWS's sample event:
+    https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html
+    """
+
+    def make(*bodies, receive_count=1):
+        return {
+            "Records": [
+                {
+                    "messageId": f"message-{number}",
+                    "receiptHandle": f"receipt-handle-{number}",
+                    "body": body,
+                    "attributes": {
+                        "ApproximateReceiveCount": str(receive_count),
+                        "SentTimestamp": "1800000000000",
+                        "SenderId": "AROAEXAMPLE:subscription-cancellation-test",
+                        "ApproximateFirstReceiveTimestamp": "1800000300000",
+                    },
+                    "messageAttributes": {},
+                    "md5OfBody": hashlib.md5(body.encode()).hexdigest(),
+                    "eventSource": "aws:sqs",
+                    "eventSourceARN": f"arn:aws:sqs:{REGION}:123456789012:subscription-cancellation-test-retry",
+                    "awsRegion": REGION,
+                }
+                for number, body in enumerate(bodies, start=1)
+            ]
+        }
 
     return make
 
@@ -431,5 +491,16 @@ def deliver(make_event, make_runtime, sent_events):
         )
         sent_events.append(event)
         return dispatch(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled), ROUTES)
+
+    return call
+
+
+@pytest.fixture
+def run_retry(make_sqs_event, make_runtime):
+    """Deliver one retry message for sub-1, or the body given, as the queue would."""
+
+    def call(body=None, receive_count=1, cancellation_enabled=True):
+        event = make_sqs_event(retry_queue_body("sub-1") if body is None else body, receive_count=receive_count)
+        return retry.handle(event, "req-1", make_runtime(cancellation_enabled=cancellation_enabled))
 
     return call

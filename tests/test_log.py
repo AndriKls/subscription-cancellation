@@ -49,6 +49,7 @@ def test_every_named_field_can_be_logged(capsys):
         error_code="ProvisionedThroughputExceededException",
         reason="not_owner",
         record_status="suspended",
+        receive_count=288,
     )
 
     assert json.loads(capsys.readouterr().out) == {
@@ -62,6 +63,7 @@ def test_every_named_field_can_be_logged(capsys):
         "error_code": "ProvisionedThroughputExceededException",
         "reason": "not_owner",
         "record_status": "suspended",
+        "receive_count": 288,
     }
 
 

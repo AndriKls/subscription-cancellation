@@ -61,6 +61,11 @@ jobs:
         with:
           version: "0.13.10"
 
+      # The tests run again here, so that nothing reaches an environment
+      # untested, even a commit pushed to main without a pull request.
+      - name: Unit tests
+        run: uv run --frozen pytest -q
+
       - name: Build the package
         run: scripts/build.sh
 
